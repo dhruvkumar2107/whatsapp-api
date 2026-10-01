@@ -15,10 +15,17 @@ import {
   Shield,
   Activity,
   MessageSquare,
+  KeyRound,
+  ExternalLink,
+  Copy,
+  Check,
 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 interface WhatsAppAccountInfo {
   id: string
@@ -183,6 +190,35 @@ export default function WhatsAppPage() {
     }
   }
 
+  const handleDirectConnect = async (data: {
+    accessToken: string
+    phoneNumberId: string
+    wabaId: string
+    phoneNumber: string
+    businessName: string
+  }) => {
+    try {
+      setActionLoading(true)
+      setError(null)
+      const response = await fetch('/api/whatsapp/connect-direct', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+      const result = await response.json()
+
+      if (result.success && result.data) {
+        setAccount(result.data)
+      } else {
+        setError(result.error?.message || 'Failed to connect. Check your credentials.')
+      }
+    } catch {
+      setError('Failed to connect. Please try again.')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex-1 space-y-6 p-6">
@@ -221,7 +257,11 @@ export default function WhatsAppPage() {
           onReconnect={handleReconnect}
         />
       ) : (
-        <OnboardingView actionLoading={actionLoading} onConnect={handleConnect} />
+        <OnboardingView
+          actionLoading={actionLoading}
+          onConnect={handleConnect}
+          onDirectConnect={handleDirectConnect}
+        />
       )}
     </div>
   )
@@ -281,7 +321,7 @@ function ConnectedAccountView({
               value={
                 account.messagingLimit
                   ? `${account.messagingLimit.toLocaleString()} messages / 24h`
-                  : 'Unknown'
+                  : 'Standard'
               }
             />
             <InfoRow
@@ -306,7 +346,7 @@ function ConnectedAccountView({
               ) : (
                 <RefreshCw className="mr-2 h-4 w-4" />
               )}
-              Reconnect
+              Reconnect via OAuth
             </Button>
             <Button
               variant="destructive"
@@ -323,39 +363,290 @@ function ConnectedAccountView({
           </div>
         </CardContent>
       </Card>
+
+      {/* Webhook info for user reference */}
+      <WebhookInfoCard />
     </div>
+  )
+}
+
+function WebhookInfoCard() {
+  const [copied, setCopied] = useState<string | null>(null)
+  const webhookUrl = 'https://www.whatifys.com/api/webhooks/meta'
+  const verifyToken = '313aadb3b2c39183fd0cf84b6660df93'
+
+  const copy = (text: string, key: string) => {
+    navigator.clipboard.writeText(text)
+    setCopied(key)
+    setTimeout(() => setCopied(null), 2000)
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Webhook Configuration</CardTitle>
+        <CardDescription>
+          These values must be configured in your Meta Developer Console to receive incoming messages.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-2">
+          <code className="flex-1 rounded bg-muted px-3 py-2 text-xs font-mono break-all">
+            {webhookUrl}
+          </code>
+          <Button variant="ghost" size="icon" onClick={() => copy(webhookUrl, 'url')}>
+            {copied === 'url' ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+          </Button>
+        </div>
+        <div className="text-xs text-muted-foreground">Verify Token:</div>
+        <div className="flex items-center gap-2">
+          <code className="flex-1 rounded bg-muted px-3 py-2 text-xs font-mono break-all">
+            {verifyToken}
+          </code>
+          <Button variant="ghost" size="icon" onClick={() => copy(verifyToken, 'token')}>
+            {copied === 'token' ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Subscribe to fields: <strong>messages</strong>, <strong>message_template_status_update</strong>
+        </p>
+        <a
+          href="https://developers.facebook.com/apps"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+        >
+          Open Meta Developer Console <ExternalLink className="h-3 w-3" />
+        </a>
+      </CardContent>
+    </Card>
   )
 }
 
 function OnboardingView({
   actionLoading,
   onConnect,
+  onDirectConnect,
 }: {
   actionLoading: boolean
   onConnect: () => void
+  onDirectConnect: (data: {
+    accessToken: string
+    phoneNumberId: string
+    wabaId: string
+    phoneNumber: string
+    businessName: string
+  }) => void
 }) {
   return (
-    <Card>
-      <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-green-500/10 mb-6">
-          <MessageSquare className="h-8 w-8 text-green-600" />
-        </div>
-        <h2 className="text-xl font-semibold mb-2">Connect your WhatsApp Business account</h2>
-        <p className="text-muted-foreground max-w-md mb-8">
-          Link your WhatsApp Business account to start sending and receiving messages,
-          managing contacts, and running campaigns from this workspace.
-        </p>
-        <Button onClick={onConnect} disabled={actionLoading} size="lg">
-          {actionLoading ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
+    <div className="space-y-6">
+      <Tabs defaultValue="direct">
+        <TabsList className="grid w-full max-w-md grid-cols-2">
+          <TabsTrigger value="direct">
+            <KeyRound className="mr-2 h-4 w-4" />
+            API Credentials
+          </TabsTrigger>
+          <TabsTrigger value="oauth">
             <Link2 className="mr-2 h-4 w-4" />
-          )}
-          Connect with Meta
-        </Button>
-        <p className="text-xs text-muted-foreground mt-4">
-          You will be redirected to Facebook to authorize the connection.
-        </p>
+            OAuth (Meta Login)
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="direct">
+          <DirectConnectForm actionLoading={actionLoading} onConnect={onDirectConnect} />
+        </TabsContent>
+
+        <TabsContent value="oauth">
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-green-500/10 mb-6">
+                <MessageSquare className="h-8 w-8 text-green-600" />
+              </div>
+              <h2 className="text-xl font-semibold mb-2">Connect via Meta OAuth</h2>
+              <p className="text-muted-foreground max-w-md mb-8">
+                Sign in with your Facebook account to authorize WhatsApp Business API access.
+                Requires Meta Business Verification.
+              </p>
+              <Button onClick={onConnect} disabled={actionLoading} size="lg">
+                {actionLoading ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Link2 className="mr-2 h-4 w-4" />
+                )}
+                Connect with Meta
+              </Button>
+              <p className="text-xs text-muted-foreground mt-4">
+                You will be redirected to Facebook to authorize the connection.
+              </p>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <WebhookInfoCard />
+    </div>
+  )
+}
+
+function DirectConnectForm({
+  actionLoading,
+  onConnect,
+}: {
+  actionLoading: boolean
+  onConnect: (data: {
+    accessToken: string
+    phoneNumberId: string
+    wabaId: string
+    phoneNumber: string
+    businessName: string
+  }) => void
+}) {
+  const [form, setForm] = useState({
+    accessToken: '',
+    phoneNumberId: '',
+    wabaId: '',
+    phoneNumber: '',
+    businessName: '',
+  })
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    onConnect(form)
+  }
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((f) => ({ ...f, [key]: e.target.value }))
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2">
+          <KeyRound className="h-4 w-4" />
+          Connect with API Credentials
+        </CardTitle>
+        <CardDescription>
+          Paste your credentials from the Meta Developer Console. Your access token is encrypted before storage.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="phoneNumberId">
+                Phone Number ID <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="phoneNumberId"
+                placeholder="e.g. 123456789012345"
+                value={form.phoneNumberId}
+                onChange={set('phoneNumberId')}
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                Found in WhatsApp → Getting Started → Phone Number ID
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="wabaId">
+                WABA ID <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="wabaId"
+                placeholder="e.g. 987654321098765"
+                value={form.wabaId}
+                onChange={set('wabaId')}
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                Found in WhatsApp → Getting Started → WhatsApp Business Account ID
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="phoneNumber">
+                Phone Number <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="phoneNumber"
+                placeholder="e.g. +919876543210"
+                value={form.phoneNumber}
+                onChange={set('phoneNumber')}
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                Your WhatsApp Business phone number with country code
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="businessName">
+                Business Name <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="businessName"
+                placeholder="e.g. Acme Corp"
+                value={form.businessName}
+                onChange={set('businessName')}
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                Your WhatsApp Business display name
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="accessToken">
+              Permanent Access Token <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              id="accessToken"
+              type="password"
+              placeholder="EAAxxxxxxxxxx..."
+              value={form.accessToken}
+              onChange={set('accessToken')}
+              required
+              className="font-mono text-xs"
+            />
+            <p className="text-xs text-muted-foreground">
+              Generate a permanent System User token from{' '}
+              <a
+                href="https://business.facebook.com/settings/system-users"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary hover:underline inline-flex items-center gap-1"
+              >
+                Meta Business Manager → System Users
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              . Temporary tokens expire in 24 hours.
+            </p>
+          </div>
+
+          <div className="rounded-md bg-muted p-3 text-xs text-muted-foreground space-y-1">
+            <p className="font-medium text-foreground">Before connecting:</p>
+            <ol className="list-decimal list-inside space-y-1 ml-1">
+              <li>Add <code className="bg-background px-1 rounded">https://www.whatifys.com/api/webhooks/meta</code> as your Webhook URL in the Meta Developer Console.</li>
+              <li>Use verify token <code className="bg-background px-1 rounded">313aadb3b2c39183fd0cf84b6660df93</code>.</li>
+              <li>Subscribe to <strong>messages</strong> and <strong>message_template_status_update</strong> webhook fields.</li>
+            </ol>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={actionLoading || !form.accessToken || !form.phoneNumberId || !form.wabaId || !form.phoneNumber || !form.businessName}
+            className="w-full"
+            size="lg"
+          >
+            {actionLoading ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <CheckCircle className="mr-2 h-4 w-4" />
+            )}
+            Validate & Connect
+          </Button>
+        </form>
       </CardContent>
     </Card>
   )
