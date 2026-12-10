@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { startNotificationPolling } from "@/lib/polling";
 
 export default function AdminLayout({
   children,
@@ -46,17 +47,19 @@ export default function AdminLayout({
   }>>([]);
   const [unreadCount, setUnreadCount] = React.useState(0);
 
-  const loadNotifications = React.useCallback(() => {
-    fetch("/api/notifications?limit=8")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        if (body?.data) {
+  const loadNotifications = React.useCallback(
+    () =>
+      fetch("/api/notifications?limit=8")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body): Array<{ id: string; isRead: boolean }> | null => {
+          if (!body?.data) return null;
           setNotifications(body.data);
           setUnreadCount(body.data.filter((n: { isRead: boolean }) => !n.isRead).length);
-        }
-      })
-      .catch(() => {});
-  }, []);
+          return body.data;
+        })
+        .catch(() => null),
+    []
+  );
 
   React.useEffect(() => {
     fetch("/api/system/status")
@@ -67,11 +70,7 @@ export default function AdminLayout({
       .catch(() => {});
   }, []);
 
-  React.useEffect(() => {
-    loadNotifications();
-    const interval = setInterval(loadNotifications, 30000);
-    return () => clearInterval(interval);
-  }, [loadNotifications]);
+  React.useEffect(() => startNotificationPolling(loadNotifications), [loadNotifications]);
 
   const markAllRead = React.useCallback(() => {
     void fetch("/api/notifications/read", { method: "POST" })

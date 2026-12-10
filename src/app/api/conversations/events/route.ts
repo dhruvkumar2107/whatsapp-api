@@ -13,6 +13,13 @@ export function notifyConversationEvent(workspaceId: string, event: string, data
 }
 
 export async function GET(request: NextRequest) {
+  // On Vercel a held-open stream bills function time until it is killed, then the
+  // browser reconnects, forever. 204 tells EventSource to stop (this also quiets
+  // tabs still running the old client). The inbox polls instead.
+  if (process.env.VERCEL) {
+    return new Response(null, { status: 204 })
+  }
+
   const session = await auth()
   if (!session?.user?.workspaceId) {
     return new Response('Unauthorized', { status: 401 })

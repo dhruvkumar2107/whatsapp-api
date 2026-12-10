@@ -13,6 +13,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  env: {
+    // Inbox server push needs a long-running server, so it is off on Vercel.
+    NEXT_PUBLIC_INBOX_SSE: process.env.VERCEL ? "off" : "on",
+  },
   headers() {
     return securityHeaders.map((h) => ({
       source: "/(.*)",

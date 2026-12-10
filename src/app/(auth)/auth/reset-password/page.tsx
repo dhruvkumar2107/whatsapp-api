@@ -37,7 +37,16 @@ const resetPasswordSchema = z
 
 type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
+// useSearchParams needs a Suspense boundary for the page to be prerendered.
 export default function ResetPasswordPage() {
+  return (
+    <React.Suspense>
+      <ResetPasswordForm />
+    </React.Suspense>
+  );
+}
+
+function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
 

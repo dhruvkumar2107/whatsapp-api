@@ -17,6 +17,7 @@ import type { ConversationListItem } from '@/components/inbox/conversation-list'
 import { MessageBubble } from '@/components/inbox/message-bubble'
 import { ChatComposer } from '@/components/inbox/chat-composer'
 import { CustomerPanel } from '@/components/inbox/customer-panel'
+import { startPolling } from '@/lib/polling'
 
 interface MessageItem {
   id: string
@@ -56,6 +57,16 @@ const STATUS_OPTIONS = [
   { value: 'CLOSED', label: 'Closed' },
 ]
 
+// New messages show up within INBOX_POLL.minMs while a chat is active, and
+// within INBOX_POLL.maxMs once the inbox has been quiet for a while.
+const INBOX_POLL = { minMs: 15_000, maxMs: 60_000 }
+// How often the open chat is re-read when the list shows no change (delivery ticks).
+const OPEN_CHAT_REFRESH_MS = 60_000
+
+function listSignature(items: ConversationListItem[]) {
+  return JSON.stringify(items.map((c) => [c.id, c.lastMessageAt, c.unreadCount, c.status]))
+}
+
 const EMPTY_CONTACT: ConversationDetail = {
   id: '',
   status: 'OPEN',
@@ -82,10 +93,15 @@ export default function InboxPage() {
   const [sending, setSending] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [lastRefresh, setLastRefresh] = useState(0)
+  // Bumped after sending so polling goes back to its short interval.
+  const [pollReset, setPollReset] = useState(0)
 
   const scrollAnchorRef = useRef<HTMLDivElement>(null)
   const lastMessageIdRef = useRef<string | null>(null)
   const selectedIdRef = useRef<string | null>(null)
+  const listSignatureRef = useRef('')
+  const chatFetchedAtRef = useRef(0)
+  const chatPendingRef = useRef(false)
   useEffect(() => {
     selectedIdRef.current = selectedId
   }, [selectedId])
@@ -104,22 +120,31 @@ export default function InboxPage() {
       try {
         const res = await fetch(`/api/conversations?${params}`)
         const body = await res.json()
-        if (body.data) setConversations(body.data)
+        if (body.data) {
+          setConversations(body.data)
+          return body.data as ConversationListItem[]
+        }
       } catch {
       } finally {
         if (!silent) setListLoading(false)
       }
+      return null
     },
     [debouncedSearch, filter]
   )
 
   useEffect(() => {
-    loadConversations()
+    // A new search or filter changes the list, so don't compare against the old one.
+    listSignatureRef.current = ''
+    loadConversations().then((items) => {
+      if (items) listSignatureRef.current = listSignature(items)
+    })
   }, [loadConversations])
 
   const fetchConversation = useCallback(
-    async (id: string, markRead = true) => {
-      setDetailLoading(true)
+    async (id: string, markRead = true, silent = false) => {
+      if (!silent) setDetailLoading(true)
+      chatFetchedAtRef.current = Date.now()
       try {
         const [detailRes, messagesRes] = await Promise.all([
           fetch(`/api/conversations/${id}`),
@@ -127,34 +152,55 @@ export default function InboxPage() {
         ])
         const detailBody = await detailRes.json()
         const messagesBody = await messagesRes.json()
+        // A background refresh must not overwrite a chat the user has since left.
+        if (silent && selectedIdRef.current !== id) return
         if (detailBody.data) {
           setConversation(detailBody.data)
           if (detailBody.data.unreadCount > 0 && markRead) {
             fetch(`/api/conversations/${id}/read`, { method: 'POST' }).catch(() => {})
           }
         }
-        setMessages(messagesBody.data || [])
+        if (messagesBody.data || !silent) {
+          const next: MessageItem[] = messagesBody.data || []
+          chatPendingRef.current = next.some((m) => m.status === 'QUEUED' || m.status === 'SENDING')
+          setMessages(next)
+        }
       } catch {
       } finally {
-        setDetailLoading(false)
+        if (!silent) setDetailLoading(false)
       }
     },
     []
   )
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'hidden') return
-      loadConversations(true)
+  const refreshInbox = useCallback(
+    async (force = false) => {
+      const items = await loadConversations(true)
+      if (!items) return false
+      const signature = listSignature(items)
+      const changed = signature !== listSignatureRef.current
+      listSignatureRef.current = signature
       const selected = selectedIdRef.current
-      if (selected) {
-        fetchConversation(selected, true)
+      if (
+        selected &&
+        (force ||
+          changed ||
+          chatPendingRef.current ||
+          Date.now() - chatFetchedAtRef.current >= OPEN_CHAT_REFRESH_MS)
+      ) {
+        await fetchConversation(selected, true, true)
       }
-    }, 30000)
-    return () => clearInterval(interval)
-  }, [loadConversations, fetchConversation])
+      return changed
+    },
+    [loadConversations, fetchConversation]
+  )
 
+  useEffect(() => startPolling(() => refreshInbox(), INBOX_POLL), [refreshInbox, pollReset])
+
+  // Server push only works on a single long-running server (Docker / `next start`).
+  // It is switched off on Vercel, where each open stream bills function time.
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_INBOX_SSE !== 'on') return
     const eventSource = new EventSource('/api/conversations/events')
 
     eventSource.addEventListener('message.received', () => {
@@ -170,12 +216,8 @@ export default function InboxPage() {
 
   useEffect(() => {
     if (lastRefresh === 0) return
-    loadConversations(true)
-    const selected = selectedIdRef.current
-    if (selected) {
-      fetchConversation(selected, true)
-    }
-  }, [lastRefresh, loadConversations, fetchConversation])
+    void refreshInbox(true)
+  }, [lastRefresh, refreshInbox])
 
   const handleSelect = useCallback(
     (id: string) => {
@@ -237,6 +279,8 @@ export default function InboxPage() {
       } catch {
       } finally {
         setSending(false)
+        chatPendingRef.current = true
+        setPollReset((n) => n + 1)
       }
     },
     [selectedId]
